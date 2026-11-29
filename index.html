@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chi tiêu</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Chi tiêu">
+<meta name="theme-color" content="#0f766e">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" id="ticon">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#111827;--muted:#6b7280;--line:#e5e7eb;--accent:#0f766e;--out:#b91c1c;--in:#15803d;--warn:#fef3c7}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0f14;--card:#151b23;--text:#e5e7eb;--muted:#9ca3af;--line:#263040;--accent:#2dd4bf;--out:#f87171;--in:#4ade80;--warn:#3b2f0b}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 -apple-system,system-ui,sans-serif;background:var(--bg);color:var(--text);padding-bottom:calc(64px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;background:var(--bg);padding:calc(env(safe-area-inset-top) + 8px) 16px 8px;z-index:2}
+h1{font-size:26px;margin:0}
+main{padding:0 16px 16px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;background:none;color:var(--muted);padding:14px 0;font-size:14px}
+nav button.on{color:var(--accent);font-weight:600}
+.card{background:var(--card);border-radius:14px;padding:14px;margin:10px 0;border:1px solid var(--line)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.muted{color:var(--muted);font-size:13px}
+.out{color:var(--out)}.in{color:var(--in)}
+.pending{background:var(--warn)}
+.amt{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+button.primary,button.sec{border:0;border-radius:12px;padding:12px 16px;font-size:16px;width:100%;margin-top:8px}
+button.primary{background:var(--accent);color:#fff}
+button.sec{background:var(--line);color:var(--text)}
+.btns{display:flex;gap:8px}.btns button{flex:1}
+input,select,textarea{width:100%;font-size:16px;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);margin:4px 0 10px}
+label{font-size:13px;color:var(--muted)}
+dialog{border:0;border-radius:16px;padding:0;width:min(92vw,460px);background:var(--card);color:var(--text)}
+dialog form{padding:16px}
+dialog::backdrop{background:rgba(0,0,0,.4)}
+.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:6px}
+.bar>i{display:block;height:100%;background:var(--accent)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
+.chips button{border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:999px;padding:6px 12px;font-size:14px}
+.chips button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+h2{font-size:17px;margin:18px 0 6px}
+</style>
+</head>
+<body>
+<header><h1 id="title">Giao dịch</h1></header>
+<main id="view"></main>
+<nav>
+  <button data-tab="tx" class="on">Giao dịch</button>
+  <button data-tab="funds">Quỹ</button>
+  <button data-tab="stats">Thống kê</button>
+  <button data-tab="settings">Cài đặt</button>
+</nav>
+<dialog id="dlg"><form method="dialog" id="dlgBody"></form></dialog>
+<script type="module">
+// Biểu tượng màn hình chính vẽ bằng canvas
+try { const c = document.createElement("canvas"); c.width = c.height = 180; const g = c.getContext("2d"); g.fillStyle = "#0f766e"; g.fillRect(0, 0, 180, 180); g.fillStyle = "#fff"; g.font = "bold 110px -apple-system,sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("₫", 90, 98); document.getElementById("ticon").href = c.toDataURL("image/png"); } catch {}
+// Mô hình dữ liệu dùng chung (không phụ thuộc Android/iOS).
+// Số tiền luôn lưu bằng số nguyên VND để tránh lỗi làm tròn.
+const DEFAULT_FUNDS = [
+    { id: "nec", name: "Thiết yếu", percent: 55 },
+    { id: "ltss", name: "Tiết kiệm dài hạn", percent: 10 },
+    { id: "ffa", name: "Đầu tư", percent: 10 },
+    { id: "edu", name: "Giáo dục", percent: 10 },
+    { id: "play", name: "Hưởng thụ", percent: 10 },
+    { id: "give", name: "Cho đi", percent: 5 },
+];
+const DEFAULT_CATEGORIES = [
+    { id: "food", name: "Ăn uống", defaultFundId: "nec" },
+    { id: "transport", name: "Đi lại", defaultFundId: "nec" },
+    { id: "bills", name: "Hoá đơn, điện nước", defaultFundId: "nec" },
+    { id: "rent", name: "Nhà ở", defaultFundId: "nec" },
+    { id: "shopping", name: "Mua sắm", defaultFundId: "play" },
+    { id: "fun", name: "Giải trí", defaultFundId: "play" },
+    { id: "study", name: "Học tập, sách", defaultFundId: "edu" },
+    { id: "gift", name: "Quà, từ thiện", defaultFundId: "give" },
+    { id: "invest", name: "Đầu tư", defaultFundId: "ffa" },
+    { id: "other", name: "Khác", defaultFundId: "nec" },
+];
+
+// Đọc tin nhắn / thông báo biến động số dư của ngân hàng, ví điện tử VN.
+// Cách làm: nhận diện nhà cung cấp theo người gửi/tên app, rồi dùng bộ
+// trích xuất chung (số tiền có dấu +/-, số dư, nội dung). Mẫu tin nhắn thực
+// tế thay đổi theo thời gian, nên các mẫu nằm tập trung ở đây để dễ bổ sung.
+// Thứ tự quan trọng: ví điện tử trước để không nhầm với ngân hàng liên kết.
+const PROVIDERS = [
+    { id: "MOMO", match: /\bmomo\b|com\.mservice/i },
+    { id: "ZALOPAY", match: /zalo\s?pay|vn\.com\.vng\.zalopay/i },
+    { id: "SHOPEEPAY", match: /shopee\s?pay|airpay/i },
+    { id: "VIETTELMONEY", match: /viettel\s?(money|pay)/i },
+    { id: "VCB", match: /vietcombank|\bvcb\b|com\.VCB/i },
+    { id: "TCB", match: /techcombank|\btcb\b|vn\.com\.techcombank/i },
+    { id: "MB", match: /\bmb\s?bank\b|\bmbbank\b|com\.mbmobile|^MB$/i },
+    { id: "BIDV", match: /\bbidv\b/i },
+    { id: "VTB", match: /vietinbank|\bvtb\b|com\.vietinbank/i },
+    { id: "ACB", match: /\bacb\b/i },
+    { id: "TPB", match: /tpbank|\btpb\b/i },
+    { id: "VPB", match: /vpbank|\bvpb\b/i },
+    { id: "AGRIBANK", match: /agribank/i },
+    { id: "SACOMBANK", match: /sacombank|\bstb\b/i },
+    { id: "VIB", match: /\bvib\b/i },
+    { id: "HDBANK", match: /hdbank/i },
+    { id: "TIMO", match: /\btimo\b/i },
+    { id: "CAKE", match: /\bcake\b/i },
+];
+function detectProvider(m) {
+    const fields = [m.sender, m.title, m.body].filter(Boolean);
+    for (const f of fields) {
+        for (const p of PROVIDERS)
+            if (p.match.test(f))
+                return p.id;
+    }
+    return undefined;
+}
+/** "1,500,000" | "1.500.000" | "1500000" | "150k" -> số nguyên VND */
+function parseVnd(s) {
+    const t = s.trim().toLowerCase().replace(/\s/g, "");
+    const k = /k$/.test(t);
+    let digits = t.replace(/(vnd|vnđ|đ|d|k)$/g, "");
+    // bỏ phần thập phân kiểu "1,500,000.00"
+    digits = digits.replace(/[.,]\d{2}$/, (x) => (/[.,]\d{3}/.test(digits) ? "" : x));
+    const n = Number(digits.replace(/[.,]/g, ""));
+    return k ? n * 1000 : n;
+}
+const NUM = String.raw `\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?|\d+`;
+const CUR = String.raw `\s*(?:VND|VNĐ|đ|d)?`;
+// Số tiền có dấu: "-150,000VND", "+5.000.000 VND", "GD: -150,000"
+const SIGNED = new RegExp(String.raw `(?:^|[\s:(|])([+-])\s?(${NUM})${CUR}`, "i");
+// Có từ khoá chiều giao dịch: "Tài khoản bị trừ 150.000đ", "nhận được 200.000đ"
+const OUT_KW = new RegExp(String.raw `(?:bị trừ|đã trừ|ghi nợ|trừ tiền|thanh toán|chuyển tiền|chuyển đi|đã chuyển|rút tiền|debit|paid|giảm)[^\d+-]{0,30}(${NUM})${CUR}`, "i");
+const IN_KW = new RegExp(String.raw `(?:được cộng|đã cộng|ghi có|nhận được|nhận tiền|nhận|tăng|credit|received)[^\d+-]{0,30}(${NUM})${CUR}`, "i");
+// Số dư: chỉ nhận số có dấu phân cách nghìn (tránh nhầm số tài khoản), lấy lần xuất hiện cuối.
+const MONEY = String.raw `\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?`;
+const BALANCE = new RegExp(String.raw `(?:số dư|so du|SDC|SD|balance|bal)(?![A-Za-z])[^\d|]{0,15}(${MONEY})${CUR}`, "gi");
+const ACCOUNT = /(?:TK|tài khoản|tai khoan|account|acc)\s*:?\s*(?:số\s*)?([0-9xX*.]{4,})/i;
+const DESC = /(?:^|[\s|.,;])(?:ND GD|ND|Nội dung|Noi dung|Content|Lời nhắn|Loi nhan|Mô tả)\s*:\s*(.+?)\s*(?=\||\n|\bSD\b|Số dư|So du|$)/i;
+const DATE = /(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/;
+// Tin nhắn không phải giao dịch (OTP, quảng cáo) cần bỏ qua
+const IGNORE = /\b(OTP|mã xác thực|ma xac thuc|khuyến mãi|khuyen mai|ưu đãi)\b/i;
+function parseMessage(m) {
+    // giữ xuống dòng (ảnh chụp màn hình OCR có nhiều dòng), gộp khoảng trắng còn lại
+    const body = m.body.replace(/[^\S\n]+/g, " ").replace(/ *\n+ */g, "\n").trim();
+    if (IGNORE.test(body))
+        return null;
+    const provider = detectProvider(m) ?? "UNKNOWN";
+    let amount;
+    let direction;
+    const signed = body.match(SIGNED);
+    if (signed) {
+        direction = signed[1] === "-" ? "out" : "in";
+        amount = parseVnd(signed[2]);
+    }
+    else {
+        const o = body.match(OUT_KW);
+        const i = body.match(IN_KW);
+        // chọn từ khoá xuất hiện trước
+        if (o && (!i || (o.index ?? 0) <= (i.index ?? 0))) {
+            direction = "out";
+            amount = parseVnd(o[1]);
+        }
+        else if (i) {
+            direction = "in";
+            amount = parseVnd(i[1]);
+        }
+    }
+    if (!amount || !direction)
+        return null;
+    const res = { provider, amount, direction };
+    const bals = [...body.matchAll(BALANCE)];
+    if (bals.length)
+        res.balanceAfter = parseVnd(bals[bals.length - 1][1]);
+    const acc = body.match(ACCOUNT);
+    if (acc)
+        res.account = acc[1].replace(/[.]$/, "");
+    const desc = body.match(DESC);
+    if (desc)
+        res.description = desc[1].trim().replace(/[.;]$/, "");
+    const d = body.match(DATE);
+    if (d) {
+        let y = Number(d[3]);
+        if (y < 100)
+            y += 2000;
+        const pad = (x) => String(x).padStart(2, "0");
+        res.occurredAt = `${y}-${pad(d[2])}-${pad(d[1])}T${pad(d[4] ?? 0)}:${pad(d[5] ?? 0)}:${pad(d[6] ?? 0)}+07:00`;
+    }
+    return res;
+}
+const SALARY = /\b(luong|lương|salary|payroll|thu nhap|thưởng|thuong)\b/i;
+function looksLikeSalary(p, minAmount = 3_000_000) {
+    return p.direction === "in" && p.amount >= minAmount && SALARY.test(p.description ?? "");
+}
+/** Khoá chống trùng: cùng nhà cung cấp, số tiền, chiều, trong cùng 1 phút. */
+function dedupeKey(p, at) {
+    return [p.provider, p.direction, p.amount, at.slice(0, 16)].join("|");
+}
+
+/** Chia số tiền theo tỉ lệ %, làm tròn xuống nghìn đồng, phần lẻ dồn vào quỹ lớn nhất. */
+function splitIncome(amount, funds, roundTo = 1000) {
+    const active = funds.filter((f) => !f.archived && f.percent > 0);
+    const total = active.reduce((s, f) => s + f.percent, 0);
+    if (Math.abs(total - 100) > 0.001)
+        throw new Error(`Tổng tỉ lệ các quỹ phải bằng 100% (hiện ${total}%)`);
+    const lines = active.map((f) => ({
+        fundId: f.id,
+        amount: Math.floor((amount * f.percent) / 100 / roundTo) * roundTo,
+    }));
+    const rest = amount - lines.reduce((s, l) => s + l.amount, 0);
+    const biggest = active.reduce((a, b) => (b.percent > a.percent ? b : a));
+    lines.find((l) => l.fundId === biggest.id).amount += rest;
+    return lines;
+}
+function applyAllocation(funds, lines) {
+    return funds.map((f) => {
+        const l = lines.find((x) => x.fundId === f.id);
+        return l ? { ...f, balance: f.balance + l.amount } : f;
+    });
+}
+function spendFromFund(funds, fundId, amount) {
+    return funds.map((f) => (f.id === fundId ? { ...f, balance: f.balance - amount } : f));
+}
+
+
+// ---------- Lưu trữ (chỉ trên máy) ----------
+const KEY = "chitieu.v1";
+function load() {
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s) return s; } catch {}
+  return {
+    txs: [], allocations: [],
+    funds: DEFAULT_FUNDS.map((f) => ({ ...f, balance: 0 })),
+    categories: DEFAULT_CATEGORIES,
+    settings: { salaryMin: 3000000 },
+  };
+}
+let S = load();
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { alert("Không lưu được: " + e.message); } };
+if (navigator.storage?.persist) navigator.storage.persist();
+
+// ---------- Tiện ích ----------
+const $ = (s, r = document) => r.querySelector(s);
+const vnd = (n) => (n ?? 0).toLocaleString("vi-VN") + "đ";
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const fundName = (id) => S.funds.find((f) => f.id === id)?.name ?? "";
+const catName = (id) => S.categories.find((c) => c.id === id)?.name ?? "";
+const fmtDate = (iso) => { const d = new Date(iso), p = (n) => String(n).padStart(2, "0"); return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+
+// Số dư quỹ = số dư đầu + tiền chia vào - chi tiêu gán cho quỹ
+function fundBalances() {
+  const b = Object.fromEntries(S.funds.map((f) => [f.id, f.balance || 0]));
+  for (const a of S.allocations) for (const l of a.lines) b[l.fundId] = (b[l.fundId] ?? 0) + l.amount;
+  for (const t of S.txs) if (t.direction === "out" && t.fundId) b[t.fundId] = (b[t.fundId] ?? 0) - t.amount;
+  return b;
+}
+
+// ---------- Thêm giao dịch từ tin nhắn ----------
+function addFromText(text, source = "sms", quiet = false) {
+  const p = parseMessage({ body: text });
+  if (!p) { if (!quiet) alert("Không đọc được số tiền trong tin nhắn này. Bạn có thể thêm tay."); return null; }
+  const at = p.occurredAt ?? new Date().toISOString();
+  const key = dedupeKey(p, at);
+  if (S.txs.some((t) => t.dedupeKey === key)) { if (!quiet) alert("Giao dịch này đã có rồi."); return null; }
+  const tx = {
+    id: uid(), occurredAt: at, amount: p.amount, direction: p.direction, balanceAfter: p.balanceAfter,
+    provider: p.provider === "UNKNOWN" ? "MB" : p.provider, account: p.account, rawDescription: p.description,
+    rawMessage: text, source, status: "pending", isSalary: looksLikeSalary(p, S.settings.salaryMin), dedupeKey: key,
+  };
+  S.txs.unshift(tx); save();
+  return tx;
+}
+
+// Ảnh chụp màn hình (OCR) có thể chứa nhiều thông báo và chữ thừa:
+// tách theo từng "GD: +/-" để đọc từng giao dịch.
+function splitChunks(text) {
+  const t = text;
+  const idx = [...t.matchAll(/GD\s*:?\s*[+-]/gi)].map((m) => m.index);
+  if (idx.length <= 1) return [text];
+  return idx.map((start, i) => t.slice(Math.max(i ? idx[i - 1] + 5 : 0, start - 40), idx[i + 1] ?? t.length));
+}
+
+function addMany(text, source = "sms") {
+  const chunks = splitChunks(text);
+  if (chunks.length === 1) return [addFromText(text, source)].filter(Boolean);
+  const added = [];
+  for (const c of chunks) { const tx = addFromText(c, source, true); if (tx) added.push(tx); }
+  if (!added.length) alert("Không có giao dịch mới trong nội dung vừa dán.");
+  return added;
+}
+
+async function pasteFromClipboard() {
+  let text = "";
+  try { text = await navigator.clipboard.readText(); } catch {}
+  if (!text) return openPasteDialog();
+  const added = addMany(text);
+  if (added.length) afterAdd(added[0]);
+}
+
+function afterAdd(tx) {
+  render();
+  if (tx.direction === "in" && (tx.isSalary || tx.amount >= S.settings.salaryMin)) openSplit(tx);
+  else openEdit(tx.id);
+}
+
+// ---------- Hộp thoại ----------
+const dlg = $("#dlg"), body = $("#dlgBody");
+function show(html, onSubmit) {
+  body.innerHTML = html;
+  body.onsubmit = (e) => {
+    const btn = e.submitter?.value;
+    if (btn === "cancel") return;
+    onSubmit?.(new FormData(body), btn);
+    save(); render();
+  };
+  dlg.showModal();
+}
+
+function openPasteDialog() {
+  show(`<h2>Dán tin nhắn biến động số dư</h2>
+    <textarea name="t" rows="5" placeholder="TK 06xxx789|GD: -150,000VND ..."></textarea>
+    <div class="btns"><button class="sec" value="cancel">Huỷ</button><button class="primary" value="ok">Thêm</button></div>`,
+    (fd) => { const added = addMany(String(fd.get("t") || "")); if (added.length) setTimeout(() => afterAdd(added[0]), 50); });
+}
+
+function chips(name, items, selected) {
+  return `<div class="chips" data-name="${name}">${items.map((i) => `<button type="button" data-v="${i.id}" class="${i.id === selected ? "on" : ""}">${esc(i.name)}</button>`).join("")}</div>
+  <input type="hidden" name="${name}" value="${esc(selected ?? "")}">`;
+}
+body.addEventListener("click", (e) => {
+  const b = e.target.closest(".chips button"); if (!b) return;
+  const wrap = b.parentElement, name = wrap.dataset.name;
+  wrap.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+  body.querySelector(`input[name="${name}"]`).value = b.dataset.v;
+  if (name === "categoryId") { // tự chọn quỹ mặc định của danh mục
+    const f = S.categories.find((c) => c.id === b.dataset.v)?.defaultFundId;
+    const fw = body.querySelector('.chips[data-name="fundId"]');
+    if (f && fw) fw.querySelector(`button[data-v="${f}"]`)?.click();
+  }
+});
+
+function openEdit(id) {
+  const t = S.txs.find((x) => x.id === id); if (!t) return;
+  const isOut = t.direction === "out";
+  show(`<div class="row"><h2>${isOut ? "Khoản chi" : "Khoản thu"}</h2><span class="amt ${t.direction}">${isOut ? "-" : "+"}${vnd(t.amount)}</span></div>
+    <div class="muted">${fmtDate(t.occurredAt)} · ${esc(t.provider)}${t.rawDescription ? " · " + esc(t.rawDescription) : ""}</div>
+    <label>Ghi chú</label><input name="note" value="${esc(t.note)}" placeholder="Đây là khoản gì?">
+    ${isOut ? `<label>Danh mục</label>${chips("categoryId", S.categories, t.categoryId)}
+    <label>Trừ vào quỹ</label>${chips("fundId", S.funds.filter((f) => !f.archived), t.fundId)}` : ""}
+    <div class="btns"><button class="sec" value="del">Xoá</button><button class="primary" value="ok">Lưu</button></div>
+    ${!isOut ? `<button class="sec" value="split">Chia khoản này vào các quỹ</button>` : ""}`,
+    (fd, btn) => {
+      if (btn === "del") { if (confirm("Xoá giao dịch này?")) { S.txs = S.txs.filter((x) => x.id !== id); S.allocations = S.allocations.filter((a) => a.transactionId !== id); } return; }
+      t.note = String(fd.get("note") || "").trim();
+      if (isOut) { t.categoryId = fd.get("categoryId") || undefined; t.fundId = fd.get("fundId") || undefined; }
+      t.status = t.note || t.categoryId ? "noted" : "pending";
+      if (btn === "split") setTimeout(() => openSplit(t), 50);
+    });
+}
+
+function openSplit(t) {
+  let lines;
+  try { lines = splitIncome(t.amount, S.funds); } catch (e) { alert(e.message); return; }
+  const existing = S.allocations.find((a) => a.transactionId === t.id);
+  show(`<h2>Chia ${vnd(t.amount)} vào các quỹ</h2>
+    <div class="muted">${existing ? "Khoản này đã chia rồi. Lưu sẽ chia lại." : "Có thể sửa số tiền từng quỹ trước khi lưu."}</div>
+    ${lines.map((l) => `<label>${esc(fundName(l.fundId))} (${S.funds.find((f) => f.id === l.fundId).percent}%)</label>
+      <input name="${l.fundId}" inputmode="numeric" value="${(existing?.lines.find((x) => x.fundId === l.fundId)?.amount ?? l.amount).toLocaleString("vi-VN")}">`).join("")}
+    <div class="btns"><button class="sec" value="cancel">Để sau</button><button class="primary" value="ok">Chia</button></div>`,
+    (fd) => {
+      const ls = lines.map((l) => ({ fundId: l.fundId, amount: Number(String(fd.get(l.fundId)).replace(/\D/g, "")) || 0 }));
+      const sum = ls.reduce((s, l) => s + l.amount, 0);
+      if (sum !== t.amount && !confirm(`Tổng chia ${vnd(sum)} khác ${vnd(t.amount)}. Vẫn lưu?`)) return;
+      S.allocations = S.allocations.filter((a) => a.transactionId !== t.id);
+      S.allocations.push({ id: uid(), transactionId: t.id, createdAt: new Date().toISOString(), lines: ls });
+      t.isSalary = true; t.status = "noted"; t.note ||= "Lương";
+    });
+}
+
+function openManual() {
+  show(`<h2>Thêm tay</h2>
+    ${chips("direction", [{ id: "out", name: "Chi" }, { id: "in", name: "Thu" }], "out")}
+    <label>Số tiền</label><input name="amount" inputmode="numeric" placeholder="150.000">
+    <label>Ghi chú</label><input name="note">
+    <div class="btns"><button class="sec" value="cancel">Huỷ</button><button class="primary" value="ok">Thêm</button></div>`,
+    (fd) => {
+      const amount = Number(String(fd.get("amount")).replace(/\D/g, "")); if (!amount) return;
+      const at = new Date().toISOString();
+      const tx = { id: uid(), occurredAt: at, amount, direction: fd.get("direction") || "out", provider: "Tiền mặt", source: "manual",
+        note: String(fd.get("note") || ""), status: "pending", dedupeKey: uid() };
+      S.txs.unshift(tx); save(); setTimeout(() => afterAdd(tx), 50);
+    });
+}
+
+function openFundEdit() {
+  show(`<h2>Sửa quỹ và tỉ lệ</h2><div class="muted">Tổng tỉ lệ phải bằng 100%. Để 0% nếu quỹ không nhận lương. Xoá tên để ẩn quỹ.</div>
+    ${S.funds.map((f, i) => `<div class="row"><input name="n${i}" value="${esc(f.name)}" style="flex:2"><input name="p${i}" inputmode="decimal" value="${f.percent}" style="flex:1"> %</div>`).join("")}
+    <div class="row"><input name="nNew" placeholder="Quỹ mới" style="flex:2"><input name="pNew" inputmode="decimal" placeholder="0" style="flex:1"> %</div>
+    <div class="btns"><button class="sec" value="cancel">Huỷ</button><button class="primary" value="ok">Lưu</button></div>`,
+    (fd) => {
+      const next = S.funds.map((f, i) => { const n = String(fd.get("n" + i)).trim(); return { ...f, name: n || f.name, archived: !n, percent: n ? Number(fd.get("p" + i)) || 0 : 0 }; });
+      const nn = String(fd.get("nNew") || "").trim();
+      if (nn) next.push({ id: uid(), name: nn, percent: Number(fd.get("pNew")) || 0, balance: 0 });
+      const total = next.filter((f) => !f.archived).reduce((s, f) => s + f.percent, 0);
+      if (Math.abs(total - 100) > 0.001) { alert(`Tổng tỉ lệ đang là ${total}%, cần bằng 100%. Chưa lưu.`); return; }
+      S.funds = next;
+    });
+}
+
+// ---------- Màn hình ----------
+const views = {
+  tx() {
+    const pending = S.txs.filter((t) => t.status === "pending");
+    return `<button class="primary" id="paste">Dán tin nhắn MB vừa nhận</button>
+      <div class="btns"><button class="sec" id="pasteBox">Gõ / dán tay</button><button class="sec" id="manual">Thêm tay</button></div>
+      ${pending.length ? `<h2>Chưa ghi chú (${pending.length})</h2>` : ""}
+      ${pending.map(txCard).join("")}
+      <h2>Tất cả</h2>
+      ${S.txs.filter((t) => t.status !== "pending").map(txCard).join("") || `<p class="muted">Chưa có giao dịch nào. Bấm "Dán tin nhắn MB" sau khi sao chép tin nhắn, hoặc cài Phím tắt để tự động.</p>`}`;
+  },
+  funds() {
+    const b = fundBalances();
+    const total = Object.entries(b).filter(([id]) => !S.funds.find((f) => f.id === id)?.archived).reduce((s, [, v]) => s + v, 0);
+    const lastSalary = S.txs.find((t) => t.direction === "in" && t.isSalary);
+    return `<div class="card"><div class="muted">Tổng các quỹ</div><div class="amt" style="font-size:24px">${vnd(total)}</div>
+      ${lastSalary ? `<div class="muted">Lương gần nhất: ${vnd(lastSalary.amount)} (${fmtDate(lastSalary.occurredAt)})</div>` : ""}</div>
+      ${S.funds.filter((f) => !f.archived).map((f) => {
+        const alloc = S.allocations.reduce((s, a) => s + (a.lines.find((l) => l.fundId === f.id)?.amount ?? 0), 0) + (f.balance || 0);
+        const used = alloc ? Math.max(0, Math.min(100, ((alloc - b[f.id]) / alloc) * 100)) : 0;
+        return `<div class="card"><div class="row"><b>${esc(f.name)}</b><span class="amt ${b[f.id] < 0 ? "out" : ""}">${vnd(b[f.id])}</span></div>
+        <div class="muted">${f.percent}% lương · đã dùng ${Math.round(used)}%</div><div class="bar"><i style="width:${used}%"></i></div></div>`;
+      }).join("")}
+      <button class="sec" id="editFunds">Sửa quỹ và tỉ lệ</button>`;
+  },
+  stats() {
+    const now = new Date(), ym = now.toISOString().slice(0, 7);
+    const m = S.txs.filter((t) => t.occurredAt.slice(0, 7) === ym);
+    const out = m.filter((t) => t.direction === "out"), inn = m.filter((t) => t.direction === "in");
+    const sum = (a) => a.reduce((s, t) => s + t.amount, 0);
+    const byCat = {};
+    for (const t of out) byCat[t.categoryId || "_"] = (byCat[t.categoryId || "_"] ?? 0) + t.amount;
+    const max = Math.max(1, ...Object.values(byCat));
+    return `<div class="card"><div class="muted">Tháng ${now.getMonth() + 1}/${now.getFullYear()}</div>
+      <div class="row"><span>Thu</span><span class="amt in">+${vnd(sum(inn))}</span></div>
+      <div class="row"><span>Chi</span><span class="amt out">-${vnd(sum(out))}</span></div></div>
+      <h2>Chi theo danh mục</h2>
+      ${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([c, v]) => `<div class="card"><div class="row"><span>${c === "_" ? "Chưa phân loại" : esc(catName(c))}</span><span class="amt">${vnd(v)}</span></div><div class="bar"><i style="width:${(v / max) * 100}%"></i></div></div>`).join("") || `<p class="muted">Chưa có khoản chi trong tháng.</p>`}`;
+  },
+  settings() {
+    return `<div class="card"><b>Dữ liệu</b><div class="muted">Mọi dữ liệu chỉ nằm trên điện thoại này. Nên sao lưu định kỳ, ví dụ lưu vào iCloud Drive.</div>
+      <button class="primary" id="export">Sao lưu ra file</button>
+      <label class="sec" style="display:block;text-align:center;padding:12px;border-radius:12px;background:var(--line);color:var(--text);margin-top:8px">Khôi phục từ file<input type="file" id="import" accept="application/json" hidden></label></div>
+      <div class="card"><b>Nhận diện lương</b><div class="muted">Khoản tiền vào từ mức này trở lên sẽ hỏi chia quỹ.</div>
+      <input id="salaryMin" inputmode="numeric" value="${S.settings.salaryMin.toLocaleString("vi-VN")}"></div>
+      <div class="card"><b>Tự động bắt tin nhắn MB</b><div class="muted">Cài Phím tắt theo hướng dẫn trong file HUONG-DAN. Phím tắt sẽ sao chép tin nhắn MB và mở app này, bạn chỉ cần bấm "Dán tin nhắn MB vừa nhận".</div></div>
+      <button class="sec" id="reset" style="color:var(--out)">Xoá toàn bộ dữ liệu</button>`;
+  },
+};
+
+function txCard(t) {
+  const isOut = t.direction === "out";
+  const sub = [fmtDate(t.occurredAt), t.categoryId && catName(t.categoryId), t.fundId && "quỹ " + fundName(t.fundId)].filter(Boolean).join(" · ");
+  return `<div class="card ${t.status === "pending" ? "pending" : ""}" data-tx="${t.id}"><div class="row">
+    <div><div>${esc(t.note || t.rawDescription || (isOut ? "Khoản chi chưa ghi chú" : "Tiền vào"))}</div><div class="muted">${esc(sub)}</div></div>
+    <span class="amt ${t.direction}">${isOut ? "-" : "+"}${vnd(t.amount)}</span></div></div>`;
+}
+
+let tab = "tx";
+const titles = { tx: "Giao dịch", funds: "Quỹ", stats: "Thống kê", settings: "Cài đặt" };
+function render() {
+  $("#title").textContent = titles[tab];
+  $("#view").innerHTML = views[tab]();
+  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+}
+document.querySelector("nav").onclick = (e) => { const b = e.target.closest("button"); if (b) { tab = b.dataset.tab; render(); } };
+$("#view").addEventListener("click", (e) => {
+  const id = e.target.id;
+  if (id === "paste") pasteFromClipboard();
+  else if (id === "pasteBox") openPasteDialog();
+  else if (id === "manual") openManual();
+  else if (id === "editFunds") openFundEdit();
+  else if (id === "export") exportData();
+  else if (id === "reset") { if (confirm("Xoá toàn bộ giao dịch và quỹ? Không hoàn tác được.")) { localStorage.removeItem(KEY); S = load(); render(); } }
+  else { const c = e.target.closest("[data-tx]"); if (c) openEdit(c.dataset.tx); }
+});
+$("#view").addEventListener("change", async (e) => {
+  if (e.target.id === "salaryMin") { S.settings.salaryMin = Number(e.target.value.replace(/\D/g, "")) || 0; save(); }
+  if (e.target.id === "import") {
+    const f = e.target.files[0]; if (!f) return;
+    try { const d = JSON.parse(await f.text()); if (!d.txs || !d.funds) throw new Error("File không đúng định dạng"); if (confirm(`Khôi phục ${d.txs.length} giao dịch? Dữ liệu hiện tại sẽ bị thay thế.`)) { S = d; save(); render(); } }
+    catch (err) { alert(err.message); }
+  }
+});
+
+async function exportData() {
+  const name = `chitieu-${new Date().toISOString().slice(0, 10)}.json`;
+  const file = new File([JSON.stringify(S, null, 1)], name, { type: "application/json" });
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch {} }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; a.click();
+}
+
+// Mở từ Phím tắt với ?sms=... (khi app chạy trong Safari)
+const q = new URLSearchParams(location.search).get("sms");
+render();
+if (q) { history.replaceState(null, "", location.pathname); const tx = addFromText(q, "shortcut"); if (tx) afterAdd(tx); }
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
